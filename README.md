@@ -23,18 +23,46 @@ Predict whether an order will end up with a bad review so that a company could c
 - **Chronological split:** orders sorted by purchase time, first 80% for training and last 20% for testing, with no shuffling, so the model never learns from orders that happened after the ones it is tested on. Scaling was fitted on the training set only.
 
 ### Models
+
 All four models were evaluated on the same chronological test set:
 
-| Model | ROC-AUC |
-|---|---|
-| Logistic Regression | 0.637 |
-| Logistic Regression (`class_weight='balanced'`) | 0.642 |
-| XGBoost | 0.636 |
-| XGBoost (`scale_pos_weight`) | 0.635 |
+| Model | ROC-AUC | PR-AUC |
+|---|---|---|
+| Logistic Regression | 0.637 | [..] |
+| Logistic Regression (`class_weight='balanced'`) | 0.642 | [..] |
+| XGBoost | 0.636 | [..] |
+| XGBoost (`scale_pos_weight`) | 0.635 | [..] |
 
-The four models are within 0.007 AUC of each other. With a single split and no cross-validation, I do not read that as a ranking: a more complex model did not beat logistic regression, which suggests the limit is the information in the features, not the algorithm.
+PR-AUC baseline (a random model) equals the share of bad reviews, 0.166.
+The 95% bootstrap confidence interval for XGBoost ROC-AUC is [LO–HI].
 
-XGBoost with `scale_pos_weight` was used for the interpretation and targeting steps below (SHAP works natively with tree models). At the default 0.5 threshold it finds 995 of the 3,202 bad orders (recall 0.31, precision 0.35) with 1,847 false alarms. Overall accuracy (0.79) is lower than the 83% a model would get by always predicting "good", which is why ROC-AUC and recall are used instead of accuracy.
+### How to read ROC-AUC ≈ 0.64
+
+ROC-AUC is the probability that a randomly chosen bad-review order receives a
+higher risk score than a randomly chosen good-review order. A random model
+gives 0.5 and a perfect one gives 1.0. At about 0.64 the model orders such
+a pair correctly in roughly 64% of cases: better than chance, but weak as a
+stand-alone classifier.
+
+Why the value is modest:
+- **The features cover logistics and payments only.** Product quality, customer
+  expectations and review text are not in the data, yet they drive many 1-3 star reviews.
+- **A ceiling set by the data, not by the algorithm.** Logistic regression and
+  XGBoost end up within 0.007 AUC of each other, so a more complex model did not help.
+- **One feature carries most of the signal.** `delivery_days` alone gives
+  ROC-AUC [X], so the other features add [little / Y].
+- **The evaluation is strict.** A chronological split (train on the past,
+  test on later orders) imitates real use. A random split usually gives a more
+  optimistic number, so 0.64 is a more honest estimate.
+- **The target is noisy.** "1-3 stars" combines many different reasons for dissatisfaction.
+
+Why the model is still useful: AUC measures ranking across all thresholds,
+while the business use needs only the top of the ranking. Flagging the 20% of
+orders with the highest score catches 37.5% of bad reviews (1.9x better than
+random). This is a ranking rule ("the riskiest 20%"), so no probability
+threshold has to be tuned on the test set.
+
+Accuracy is not used because always predicting "good" already gives about 83%.
 
 ## What drives bad reviews (SHAP)
 
@@ -59,9 +87,12 @@ This does not make the model a precise predictor, but it does let a support team
 
 ## Limitations
 - **Timing of the prediction.** The strongest features (`delivery_days`, `time during delivery`) are only known once the order has been delivered. The model therefore predicts between delivery and the review, which suits post-delivery outreach. Intervening before delivery would need a model restricted to features known at dispatch.
-- **Modest signal.** ROC-AUC is about 0.64. The features describe logistics and payments, not product quality or customer expectations. Review text was not used and would be a separate NLP task.
+- **Modest signal.** ROC-AUC is about 0.64 (95% CI [LO–HI]); the model is a
+  prioritisation tool, not a precise predictor. Review text was not used and
+  would be a separate NLP task.
 - **Self-selected reviews.** Only customers who chose to review are in the data, so the model describes reviews that were left, not all customers.
-- **Evaluation.** One chronological split, no cross-validation or confidence intervals, no hyperparameter tuning.
+- **Evaluation.** One chronological split with bootstrap confidence intervals;
+  no cross-validation or hyperparameter tuning.
 - **Threshold.** The top-20% threshold was taken from the test set; in production it would be fixed on validation data.
 
 ## Stack
