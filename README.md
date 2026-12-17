@@ -1,85 +1,183 @@
-[README.md](https://github.com/user-attachments/files/33925078/README.3.md)[Upl# Predicting Bad Customer Reviews: Olist E-Commerce
-
-A machine learning project that predicts which delivered orders will receive a bad review (1-3 stars), and shows how that prediction could be used to prioritise customer service.
-
 # Predicting Bad Customer Reviews: Olist E-Commerce
 
-A machine learning project that predicts which delivered orders will receive a bad review (1–3 stars), and shows how that prediction could be used to prioritise customer service.
+Can we flag orders that are likely to receive a bad review (1-3 stars) so the
+support team could contact those customers first?
 
-## Goal
-Predict whether an order will end up with a bad review so that a company could contact the riskiest customers *before* a negative review is posted (apology, coupon, faster support).
+**Data:** [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Kaggle).
+**Code:** `olist_bad_review.py` (one script, prints every number used below).
 
-## Dataset
-[Olist Brazilian E-Commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Kaggle): 9 relational tables with orders, items, payments, reviews, customers, sellers, products and geolocation. Download the CSV files from Kaggle; they are not included in this repository.
+**Result in one paragraph:** the models rank bad-review orders better than
+chance but not by a wide margin (ROC-AUC about 0.64 for all four models).
+That is enough to prioritise: contacting the riskiest 20% of orders reaches
+37.9% of all bad reviews (1.9x better than random). It is not enough to
+predict individual reviews reliably.
 
-## Approach
+---
 
-### Data preparation
-- **One row per order.** Tables with several rows per order (`order_items`) were aggregated *before* merging (number of items `n_count`, total price, total freight, number of distinct sellers `n_sellers`, number of categories `n_categories`). Merging them raw would duplicate orders and let the same review count several times.
-- Merged orders, items, products, payments, reviews, customers and geolocation on their keys, keeping one row per `order_id`.
-- Removed `canceled` and `unavailable` orders and rows with missing values in the modeling features.
-- **Target:** review score <= 3 is `1` (bad), 4–5 is `0` (good). Bad reviews make up 22.2% of the training set (75,583 rows) and 16.5% of the test set (3,125 of 18,896 orders).
-- **Features:** price, freight value, `n_count`, `n_sellers`, `n_categories`, payment details (`payment_sequential`, `payment_installments`, `payment_value`, one-hot `payment_type`), one-hot `customer_state`, and three delivery-time features built from order timestamps:
-  - `time_before_delivery`: purchase until the carrier picks the order up
-  - `time_during_delivery`: carrier pick-up until the customer receives it
-  - `delivery_days`: actual delivery date minus the date promised to the customer (negative means early)
-- **Excluded to avoid leakage or noise:** review score, review dates and review text, raw IDs and raw timestamps.
-- **Chronological split:** orders sorted by purchase time, first 80% for training (75,583 rows) and last 20% for testing (18,896 rows), with `shuffle=False`, so the model never learns from orders that happened after the ones it is tested on. Scaling for logistic regression was fitted on the training set only.
+## Data
 
-### Models
+The dataset has 9 tables. The model uses 5 of them: orders, order items,
+order payments, order reviews and customers. Products, sellers and
+geolocation are not used (they could add product and distance features, see
+*Next steps*).
 
-All models were evaluated on the same chronological test set (18,896 orders, 3,125 bad reviews):
+**Preparation**
+- Tables with several rows per order (items, payments) were aggregated to one
+  row per order **before** merging, so no order is duplicated.
+- Orders with several reviews keep only the latest review.
+- Only delivered orders with complete delivery timestamps are kept
+  (canceled, unavailable and not yet delivered orders are removed).
+- **Target:** `review_score <= 3` (bad review).
+- **Split:** chronological. The first 80% of orders (by purchase time) are
+  used for training and the last 20% for testing.
 
-| Model | ROC-AUC | PR-AUC |
+| | Orders | Share of bad reviews |
 |---|---|---|
-| Logistic Regression (`class_weight='balanced'`) | 0.6425 | 0.3215 |
-| XGBoost (`scale_pos_weight`) | 0.6406 | 0.3494 |
+| Train | 76,657 | 22.2% |
+| Test | 19,165 | 16.6% |
 
-PR-AUC baseline (positive class share on the test set) is 0.1654.
-The 95% bootstrap confidence intervals for XGBoost (1,000 resamples) are:
-- **ROC-AUC:** 0.6406 (95% CI: [0.6294, 0.6520])
-- **PR-AUC:** 0.3494 (95% CI: [0.3306, 0.3675])
+**Features (12 before encoding)**
 
-### How to read ROC-AUC ≈ 0.64
+| Group | Features |
+|---|---|
+| Order | `price`, `freight_value`, `n_items`, `n_sellers` |
+| Payment | `payment_value`, `payment_installments`, `n_payments`, `payment_type` (type of the largest payment) |
+| Customer | `customer_state` |
+| Timing | `time_before_delivery` (purchase to carrier), `time_during_delivery` (carrier to customer), `days_vs_promised` (actual minus promised delivery date, positive = late) |
 
-ROC-AUC is the probability that a randomly chosen bad-review order receives a higher risk score than a randomly chosen good-review order. A random model gives 0.5 and a perfect one gives 1.0. At ~0.64 the model orders such a pair correctly in roughly 64% of cases: better than chance, but weak as a stand-alone classifier.
+**Excluded:** review score, review text and dates, IDs and raw timestamps
+(they leak the target or identify the order).
+
+All timing features are known only after the order is delivered. The model is
+therefore a post-delivery prioritisation tool, not an early warning system.
+
+---
+
+## Models
+
+Logistic regression uses standardised features (scaler fitted on the training
+set only). XGBoost uses raw features, so SHAP values stay in days and BRL.
+All metrics are computed on the test set.
+
+| Model | ROC-AUC | 95% CI | PR-AUC |
+|---|---|---|---|
+| Logistic Regression | 0.637 | 0.626-0.649 | 0.323 |
+| Logistic Regression (`class_weight='balanced'`) | 0.642 | 0.631-0.653 | 0.321 |
+| XGBoost | 0.640 | 0.629-0.652 | 0.352 |
+| XGBoost (`scale_pos_weight`) | 0.637 | 0.625-0.649 | 0.345 |
+
+CI = 95% bootstrap interval (1000 resamples of test orders, treated as
+independent). PR-AUC of a random model equals the share of bad reviews in the
+test set, 0.166, so the models reach roughly twice the random level.
+
+### How to read ROC-AUC
+
+ROC-AUC is the probability that a randomly chosen bad-review order gets a
+higher risk score than a randomly chosen good-review order. A random model
+gives 0.5, a perfect one gives 1.0. At about 0.64 the model orders such a pair
+correctly in roughly 64% of cases: better than chance, but weak as a
+stand-alone classifier.
 
 Why the value is modest:
-- **The features cover logistics and payments only.** Product quality, customer expectations and review text are not in the data, yet they drive many 1–3 star reviews.
-- **A ceiling set by the data, not by the algorithm.** Balanced Logistic Regression (0.6425 ROC-AUC) and XGBoost (0.6406 ROC-AUC) land within ~0.002 of each other, so a non-linear tree model did not break through the data ceiling on ROC-AUC (though it improved PR-AUC from 0.3215 to 0.3494).
-- **Signal is spread across multiple features rather than one single column.** Using `delivery_days` alone gives ROC-AUC 0.5435, so combining delivery delays, transit time, item count and order/payment attributes adds ~0.097 ROC-AUC.
-- **The evaluation is strict.** A chronological split (`shuffle=False`) imitates real use on future orders and avoids time leakage.
-- **The target is noisy.** Grouping 1–3 stars into a single class combines different degrees and causes of dissatisfaction.
 
-Why the model is still useful: AUC measures ranking across all thresholds, while a prioritisation workflow needs only the top of the ranking. Flagging the riskiest 20% of orders by rank captures 38.1% of bad reviews (1.91x better than random). Because this is a ranking rule ("the riskiest 20%"), no probability threshold has to be tuned on the test set.
+- **The features describe logistics and payments only.** Product quality,
+  customer expectations and review text are not in the data, yet they drive
+  many 1-3 star reviews.
+- **A more complex model did not help.** The four models lie within 0.005
+  ROC-AUC of each other. A paired bootstrap on the same resamples gives
+  XGBoost minus logistic regression = -0.005 (95% CI -0.015 to +0.003). The
+  interval contains 0, so there is no evidence that either is better. The
+  limit comes from the features, not from the algorithm.
+- **No single feature is strong.** The best single feature, `n_items`, reaches
+  ROC-AUC 0.554; the three timing features reach 0.543 to 0.550. Combined, the
+  model reaches about 0.64, so the signal is spread over many weak features.
+  Single-feature AUC only measures a monotonic ranking, so non-linear effects
+  are understated.
+- **Timing correlates more than it ranks.** Correlation with the target is
+  0.26 for `time_during_delivery` and 0.23 for `days_vs_promised`, higher than
+  their single-feature AUC suggests. A possible reason is that the effect is
+  concentrated in a minority of very late orders, which influences
+  correlation more than ranking. This was not tested.
+- **The evaluation is strict.** A chronological split (train on the past, test
+  on later orders) imitates real use. A random split usually gives a more
+  optimistic number. The share of bad reviews also fell from 22.2% in
+  training to 16.6% in the test period, so the setting is not stationary.
+- **The target is noisy.** "1-3 stars" mixes many different reasons for dissatisfaction.
 
-Accuracy (~80–81%) is not used as a primary metric because class imbalance (83.5% positive reviews on the test set) makes accuracy misleading.
+**Why accuracy is not used.** Always predicting "good" gives 83.4% accuracy.
+XGBoost at the default 0.5 threshold reaches only 79.2% accuracy (precision
+0.36 and recall 0.32 for bad reviews), which is *lower* than the trivial
+baseline even though the model is useful for ranking.
+
+---
 
 ## What drives bad reviews (SHAP)
 
 ![SHAP summary](shap_summary.png)
 
-In the XGBoost SHAP summary plot, the strongest drivers are delivery and order complexity:
-1. `delivery_days`: arriving later than the estimated delivery date pushes risk up strongly.
-2. `time_during_delivery`: longer transit time in delivery increases predicted risk.
-3. `n_count`: orders with more items show higher positive SHAP values when elevated.
-4. `time_before_delivery`: slower hand-over to the carrier also pushes predictions toward a bad review, alongside `n_sellers`.
+TODO: after checking `shap_summary.png`, describe the strongest drivers here in
+two sentences (which features are on top and in which direction they push the
+risk). Do not keep a statement the plot does not support.
 
-Price, freight, payment attributes and customer state have smaller or more concentrated effects. SHAP shows what the model relies on, not causal proof of customer dissatisfaction.
+Correlation with the target (all modelling data): `time_during_delivery` 0.261,
+`days_vs_promised` 0.234, `time_before_delivery` 0.138, `n_items` 0.111,
+`n_sellers` 0.111, `freight_value` 0.080.
 
-## Business use: targeting the riskiest 20% of orders
-Orders on the test set were ranked by predicted bad-review probability and the top 20% riskiest orders were flagged:
+---
 
-- Flagging the **top 20% riskiest orders** captures **38.1%** of all bad reviews in the test set.
-- Random selection of 20% of orders would capture 20%, giving a **1.91x lift** over random.
+## Business use: contact the riskiest orders first
 
-This does not make the model a standalone classifier, but it helps a support team focus outreach on a ranked slice where bad reviews are nearly twice as concentrated as random sampling.
+The rule is a ranking, not a probability threshold: score all orders and flag
+the top X% with the highest predicted risk (XGBoost with `scale_pos_weight`).
+Nothing is tuned on the test set. The test set contains 3,179 bad reviews.
+
+| Flagged share | Orders flagged | Bad reviews caught | Precision | Lift vs random |
+|---|---|---|---|---|
+| Top 10% | 1,916 | 800 (25.2%) | 41.8% | 2.52x |
+| Top 20% | 3,833 | 1,206 (37.9%) | 31.5% | 1.90x |
+| Top 30% | 5,750 | 1,516 (47.7%) | 26.4% | 1.59x |
+
+Lift = share of bad reviews caught divided by the share of orders flagged
+(random selection gives 1.0x). Precision is the share of flagged orders that
+really received a bad review; the baseline is 16.6%.
+
+Trade-off: even in the top 10%, 58% of flagged orders do not get a bad review,
+so any outreach has to be cheap for this to pay off.
+
+---
 
 ## Limitations
-- **Timing of the prediction.** Delivery features (`delivery_days`, `time_during_delivery`, `time_before_delivery`) reflect post-purchase / delivery timelines, so the model fits post-delivery or late-stage outreach rather than pre-shipment intervention.
-- **Modest signal.** XGBoost achieves ROC-AUC 0.6406 (95% CI: [0.6294, 0.6520]) and PR-AUC 0.3494 (95% CI: [0.3306, 0.3675] vs. 0.1654 baseline); it is a prioritisation aid, not a precise predictor. Review text was not used and would require a separate NLP approach.
-- **Self-selected reviews.** Only orders with submitted reviews are present, so results apply to reviewed orders rather than the entire customer base.
-- **Evaluation.** Single chronological train/test split with 1,000-sample bootstrap confidence intervals; no cross-validation or hyperparameter tuning yet.
 
-## Stack
-Python, pandas, NumPy, scikit-learn, XGBoost, SHAP
+- **Modest signal.** ROC-AUC is about 0.64 (95% CI 0.63 to 0.65); the model is a
+  prioritisation tool, not a precise predictor.
+- **Information arrives late.** The strongest features are known only after
+  delivery, so the model cannot prevent the delay itself.
+- **Time drift.** The bad-review share dropped from 22.2% (train) to 16.6%
+  (test). `scale_pos_weight` was computed on the training share, so predicted
+  probabilities are not calibrated and are used only for ranking.
+- **Evaluation.** One chronological split with bootstrap intervals that treat
+  orders as independent; no cross-validation or hyperparameter tuning.
+- **No text.** Review comments were not used; they would be a separate NLP task.
+
+## Next steps
+
+- Add distance between customer and seller (geolocation + sellers tables) and
+  product features (weight, volume, category).
+- Build a second model that uses only information available at dispatch time
+  to see how much can be predicted before delivery.
+- Time-based cross-validation and hyperparameter tuning.
+
+---
+
+## How to run
+
+```bash
+pip install -r requirements.txt
+# download the CSV files from Kaggle into ./data
+python olist_bad_review.py
+```
+
+In Google Colab set the folder first, for example
+`OLIST_DATA_DIR=/content/drive/MyDrive`.
+
+**Stack:** Python, pandas, NumPy, scikit-learn, XGBoost, SHAP, matplotlib.
