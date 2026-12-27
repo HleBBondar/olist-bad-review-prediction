@@ -129,7 +129,7 @@ large effects, most orders close to zero) is consistent with its low
 single-feature AUC despite the top SHAP rank. SHAP describes what the model
 uses, not what causes bad reviews.
 
-Correlation with the target (all modelling data): `time_during_delivery` 0.261,
+Correlation with the target (training set): `time_during_delivery` 0.261,
 `days_vs_promised` 0.234, `time_before_delivery` 0.138, `n_items` 0.111,
 `n_sellers` 0.111, `freight_value` 0.080.
 
